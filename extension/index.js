@@ -4,11 +4,24 @@ const {OPTIONS,defaults,games,gameChoices,snapshot}=require('./snapshot');
 const title='Vortex Mod Verifier';
 const hints={kotor:'Override, modules and patcher logs',kotor2:'Override, modules and restoration mods',skyrimse:'Plugins, SKSE, generated patches and LOD',skyrim:'Plugins and generated patches'};
 
+// Local time matches the date/time shown on the user's computer.
+function defaultSnapshotName(state,game,date=new Date()) {
+  const label=gameChoices(state).find(c=>c.id===game)?.label||game;
+  const clean=value=>String(value||'').replace(/[:/\\|]+/g,' - ').replace(/[<>*?"\x00-\x1f]/g,'').replace(/\s+/g,' ').trim().replace(/^[ .-]+|[ .-]+$/g,'').slice(0,140).replace(/[ .]+$/g,'');
+  let name=clean(label)||clean(game)||'Vortex';
+  if(/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(name))name='Game - '+name;
+  const pad=n=>String(n).padStart(2,'0');
+  const stamp=date.getFullYear()+'-'+pad(date.getMonth()+1)+'-'+pad(date.getDate())+'_'+pad(date.getHours())+pad(date.getMinutes())+pad(date.getSeconds());
+  return name+' - '+stamp+'.json';
+}
+
 async function exportConfiguration(api,game,options,writeFile=fs.promises.writeFile) {
-  if(!games(api.getState()).includes(game))throw new Error('Select a managed game.');
+  const state=api.getState();
+  if(!games(state).includes(game))throw new Error('Select a managed game.');
   if(!Object.keys(OPTIONS).some(k=>options[k]===true))throw new Error('Select at least one export section.');
-  const data=snapshot(api.getState(),game,options);
-  const fileOptions={title:'Export configuration snapshot',defaultPath:'VortexSnapshot.json',filters:[{name:'JSON snapshot',extensions:['json']}]};
+  const now=new Date();
+  const data=snapshot(state,game,options,now);
+  const fileOptions={title:'Export configuration snapshot',defaultPath:defaultSnapshotName(state,game,now),filters:[{name:'JSON snapshot',extensions:['json']}]};
   let target;
   try {
     if(typeof api.saveFile==='function')target=await api.saveFile(fileOptions);
@@ -81,4 +94,4 @@ function init(context,React=require('react')) {
   });
   return true;
 }
-module.exports={default:init,exportConfiguration};
+module.exports={default:init,exportConfiguration,defaultSnapshotName};
