@@ -79,3 +79,14 @@ test('confirmed import applies and presents undo location',async()=>{
  assert.equal(await importCorrections(api,{actions,readPatch:async()=>patch(enabled(true,false)),saveBackup:backup}),true);
  assert.equal(calls.dialogs,2);assert.equal(state.persistent.profiles.p.modState.a.enabled,false);
 });
+
+test('automatic deployment blocks import before mutation',async()=>{
+ const {state,api,actions,calls,backup}=fixture();state.settings.automation={deploy:true};
+ await assert.rejects(apply(api,actions,patch(enabled(true,false)),backup),/automatic deployment/);
+ assert.equal(calls.dispatch,0);assert.equal(calls.backups.length,0);
+});
+test('missing Vortex action blocks apply before backup',async()=>{
+ const {api,actions,calls,backup}=fixture();delete actions.setModsEnabled;
+ await assert.rejects(apply(api,actions,patch(enabled(true,false)),backup),/required actions/);
+ assert.equal(calls.dispatch,0);assert.equal(calls.backups.length,0);
+});
