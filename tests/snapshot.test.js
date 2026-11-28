@@ -11,3 +11,29 @@ test('privacy and game isolation',()=>{const j=JSON.stringify(run());for(const x
 test('section selection and missing state',()=>{assert.deepEqual(Object.keys(run({mods:true}).sections),['mods']);assert.throws(()=>snapshot({},'kotor'),/managed game/);assert.equal(run().sections.deployment.needsDeployment,false);});
 test('no state mutation and deterministic serialization',()=>{const before=JSON.stringify(state);assert.deepEqual(run(),run());assert.equal(JSON.stringify(state),before);});
 
+
+test('absolute deployment overrides are portable, outside paths remain private',()=>{
+  const {overridePath}=require('../extension/snapshot');
+  assert.equal(overridePath('D:\\Games\\KOTOR\\Override\\foo.tpc','D:\\Games\\KOTOR'),'Override/foo.tpc');
+  assert.equal(overridePath('d:\\games\\kotor\\Override\\foo.tpc','D:\\Games\\KOTOR'),'Override/foo.tpc');
+  assert.equal(overridePath('D:\\Games\\KOTOR2\\foo.tpc','D:\\Games\\KOTOR'),'[redacted]');
+  assert.equal(overridePath('C:\\Users\\Private\\foo.tpc','D:\\Games\\KOTOR'),'[redacted]');
+  assert.equal(overridePath('D:\\Games\\KOTOR\\foo.tpc',undefined),'[redacted]');
+  assert.equal(overridePath('Override\\foo.tpc',undefined),'Override/foo.tpc');
+  assert.equal(overridePath('../foo.tpc','D:\\Games\\KOTOR'),'[redacted]');
+  assert.equal(overridePath('/home/private/game/Data/foo.esp','/home/private/game'),'Data/foo.esp');
+});
+test('snapshot uses discovered game root for overrides',()=>{
+  const fixture=JSON.parse(JSON.stringify(state));
+  fixture.settings.gameMode={discovered:{kotor:{path:'D:\\Games\\KOTOR'}}};
+  fixture.persistent.mods.kotor.a.fileOverrides=['D:\\Games\\KOTOR\\Override\\foo.tpc'];
+  const result=snapshot(fixture,'kotor');
+  assert.equal(result.schemaVersion,2);
+  assert.equal(result.sections.rules[0].fileOverrides[0],'Override/foo.tpc');
+  assert.ok(!JSON.stringify(result).includes('D:\\\\Games'));
+});
+test('game dropdown uses known names, active first',()=>{
+  const {gameChoices}=require('../extension/snapshot');
+  const fixture={...state,session:{gameMode:{known:[{id:'kotor',name:'Star Wars: KOTOR'},{id:'skyrimse',name:'Skyrim SE'}]}}};
+  assert.deepEqual(gameChoices(fixture),[{id:'kotor',label:'Star Wars: KOTOR',active:true},{id:'skyrimse',label:'Skyrim SE',active:false}]);
+});
