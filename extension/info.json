@@ -1,6 +1,6 @@
 {
   "name": "Vortex Mod Verifier",
   "id": "vortex-mod-verifier",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Read-only mod configuration snapshots for installation verification."
 }
