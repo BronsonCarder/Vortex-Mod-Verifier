@@ -85,6 +85,7 @@ function plan(state,patch){
   if(!keys(patch,['format','schemaVersion','gameId','operations'])||patch.format!==FORMAT||patch.schemaVersion!==1||!id(patch.gameId)||!Array.isArray(patch.operations)||!patch.operations.length||patch.operations.length>500)fail('Invalid patch format or operation count.');
   const game=patch.gameId;
   if(activeGame(state)!==game)fail('Switch Vortex to the patch game first.');
+  if(state.settings?.automation?.deploy===true)fail('Turn off automatic deployment in Vortex settings before importing corrections.');
   if(Object.keys(state.session?.base?.purges||{}).length||Object.keys(state.session?.base?.toolsRunning||{}).length)fail('Close running tools and finish any purge before applying.');
   const seen=new Set(),ops=patch.operations.map(normalize);
   for(const o of ops){
@@ -137,7 +138,7 @@ async function apply(api,actions,patch,saveBackup){
   let current;
   try{
     for(const o of fresh.operations){
-      if(activeGame(api.getState())!==fresh.gameId||!eq(read(api.getState(),fresh.gameId,o),o.expected))fail('State changed during apply: '+o.modId);
+      if(activeGame(api.getState())!==fresh.gameId||api.getState().settings?.automation?.deploy===true||!eq(read(api.getState(),fresh.gameId,o),o.expected))fail('State changed during apply: '+o.modId);
       current=o;
       await change(api,actions,fresh.gameId,o);
       if(!eq(read(api.getState(),fresh.gameId,o),o.value))fail('Vortex did not accept change: '+o.modId);
