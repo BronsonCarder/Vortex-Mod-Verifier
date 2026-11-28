@@ -22,7 +22,7 @@ function strings(a) { return Array.isArray(a)?a.map(scalar).filter(v=>typeof v==
 // paths; unknown roots or outside-game targets remain redacted rather than guessed.
 function overridePath(value,root) {
   if(typeof value!=='string'||!value||value.includes('\0'))return '[redacted]';
-  const p=/^[a-z]:|\\/.test(value)||typeof root==='string'&&/^[a-z]:|\\/.test(root)?path.win32:path.posix;
+  const p=/^[a-z]:|\\/i.test(value)||typeof root==='string'&&/^[a-z]:|\\/i.test(root)?path.win32:path.posix;
   let rel=value;
   if(p.isAbsolute(value)){
     if(typeof root!=='string'||!p.isAbsolute(root))return '[redacted]';
