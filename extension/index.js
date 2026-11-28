@@ -1,31 +1,13 @@
 'use strict';
 const fs=require('fs');
-const {OPTIONS,games,activeGame,snapshot}=require('./snapshot');
-const labels={kotor:'Knights of the Old Republic',kotor2:'Knights of the Old Republic II',skyrimse:'Skyrim Special / Anniversary Edition',skyrim:'Skyrim'};
+const {OPTIONS,defaults,games,gameChoices,snapshot}=require('./snapshot');
+const title='Vortex Mod Verifier';
 const hints={kotor:'Override, modules and patcher logs',kotor2:'Override, modules and restoration mods',skyrimse:'Plugins, SKSE, generated patches and LOD',skyrim:'Plugins and generated patches'};
-const actionTitle='Vortex Mod Verifier';
 
-async function exportConfiguration(api,writeFile=fs.promises.writeFile) {
-  const state=api.getState();
-  const available=games(state);
-  if(!available.length) throw new Error('Manage a game in Vortex before exporting.');
-  const active=activeGame(state);
-  const selected=available.includes(active)?active:available[0];
-  // Native Vortex controls: no React imports or custom renderer dependency.
-  const result=await api.showDialog('question',actionTitle,{
-    text:'Select standard export sections, then choose a managed game. Configuration only; game-specific installation scans will be added later. Review the JSON before sharing.',
-    checkboxes:Object.entries(OPTIONS).map(([id,text])=>({id:'section:'+id,text,value:true})),
-    choices:available.map((id,i)=>({id:'game:'+i,text:(labels[id]||id)+(id===active?' (active)':'')+(hints[id]?' — future: '+hints[id]:''),value:id===selected})),
-    options:{order:['text','checkboxes','choices']}
-  },[{label:'Cancel'},{label:'Export',default:true}]);
-  if(!result||result.action!=='Export')return false;
-  const input=result.input||{};
-  const chosen=available.filter((_,i)=>input['game:'+i]===true);
-  if(chosen.length!==1)throw new Error('Select exactly one managed game.');
-  const options=Object.fromEntries(Object.keys(OPTIONS).map(k=>[k,input['section:'+k]===true]));
-  if(!Object.values(options).some(Boolean))throw new Error('Select at least one export section.');
-  // Read current state after the dialog, rather than exporting an outdated capture.
-  const data=snapshot(api.getState(),chosen[0],options);
+async function exportConfiguration(api,game,options,writeFile=fs.promises.writeFile) {
+  if(!games(api.getState()).includes(game))throw new Error('Select a managed game.');
+  if(!Object.keys(OPTIONS).some(k=>options[k]===true))throw new Error('Select at least one export section.');
+  const data=snapshot(api.getState(),game,options);
   const fileOptions={title:'Export configuration snapshot',defaultPath:'VortexSnapshot.json',filters:[{name:'JSON snapshot',extensions:['json']}]};
   let target;
   try {
@@ -38,19 +20,65 @@ async function exportConfiguration(api,writeFile=fs.promises.writeFile) {
   }
   if(!target)return false;
   await writeFile(target,JSON.stringify(data,null,2)+'\n','utf8');
-  api.sendNotification?.({type:'success',title:actionTitle,message:'Configuration snapshot exported.',displayMS:5000});
+  api.sendNotification?.({type:'success',title,message:'Configuration snapshot exported.',displayMS:5000});
   return true;
 }
-function init(context) {
+function init(context,React=require('react')) {
+  const api=context.api;
+  const h=React.createElement;
+  let instance;
   let busy=false;
-  const open=async()=>{
-    if(busy)return;
-    busy=true;
-    try {await exportConfiguration(context.api);}
-    catch(err){context.api.showErrorNotification?.('Vortex Mod Verifier: export failed',err,{allowReport:false});}
-    finally{busy=false;}
-  };
-  context.registerAction('mod-icons',100,'export',{pinned:true,noCollapse:true},actionTitle,open);
+  class VerifierDialog extends React.Component {
+    constructor(props){
+      super(props);
+      this.state={choices:[],game:'',options:defaults()};
+      this.dialog=React.createRef();
+    }
+    componentDidMount(){instance=this;}
+    componentWillUnmount(){if(instance===this)instance=undefined;}
+    open(){
+      if(busy||this.dialog.current?.open)return;
+      const choices=gameChoices(api.getState());
+      if(!choices.length){api.showErrorNotification?.(title,'Manage a game before exporting.',{allowReport:false});return;}
+      this.setState({choices,game:choices[0].id,options:defaults()},()=>this.dialog.current?.showModal());
+    }
+    close(){this.dialog.current?.close();}
+    async submit(){
+      if(busy)return;
+      busy=true;
+      const {game,options}=this.state;
+      this.close();
+      try{await exportConfiguration(api,game,options);}
+      catch(err){api.showErrorNotification?.(title+' — export failed',err,{allowReport:false});}
+      finally{busy=false;}
+    }
+    render(){
+      const {choices,game,options}=this.state;
+      return h('dialog',{ref:this.dialog,className:'modal-content', 'aria-labelledby':'vmv-title',
+        style:{position:'fixed',margin:'auto',width:'min(520px, 90vw)',maxHeight:'85vh',overflowY:'auto',padding:20,border:'1px solid #666',borderRadius:8,background:'var(--background-color, #252528)',color:'var(--text-color, #eee)'}},
+        h('h3',{id:'vmv-title',style:{marginTop:0}},title),
+        h('p',null,'Read-only configuration export. Review the JSON before sharing.'),
+        h('h4',null,'Standard export options'),
+        h('div',{style:{display:'flex',gap:8,marginBottom:10}},
+          h('button',{type:'button',className:'btn btn-default',onClick:()=>this.setState({options:defaults()})},'Enable all'),
+          h('button',{type:'button',className:'btn btn-default',onClick:()=>this.setState({options:Object.fromEntries(Object.keys(OPTIONS).map(k=>[k,false]))})},'Disable all')),
+        ...Object.entries(OPTIONS).map(([key,label])=>h('label',{key,style:{display:'block',marginBottom:9}},h('input',{type:'checkbox',checked:options[key],onChange:e=>this.setState({options:{...options,[key]:e.target.checked}})}),' '+label)),
+        h('hr'),
+        h('h4',null,'Game-specific options'),
+        h('label',{htmlFor:'vmv-game'},'Managed game'),
+        h('select',{id:'vmv-game',className:'form-control',style:{width:'100%',maxWidth:'100%'},value:game,onChange:e=>this.setState({game:e.target.value})},
+          ...choices.map(c=>h('option',{key:c.id,value:c.id},c.label+(c.active?' (active)':'')))),
+        h('p',{style:{marginTop:10,opacity:.8}},'Planned diagnostics: '+(hints[game]||'Generic file inventory and provenance')+'. Not yet available.'),
+        h('div',{style:{display:'flex',justifyContent:'flex-end',gap:8,marginTop:18}},
+          h('button',{type:'button',className:'btn btn-default',onClick:()=>this.close()},'Cancel'),
+          h('button',{type:'button',className:'btn btn-primary',disabled:!game||!Object.values(options).some(Boolean),onClick:()=>this.submit()},'Export')));
+    }
+  }
+  context.registerDialog('vortex-mod-verifier',VerifierDialog);
+  context.registerAction('mod-icons',100,'export',{pinned:true,noCollapse:true},title,()=>{
+    if(instance)instance.open();
+    else api.showErrorNotification?.(title,'The configuration dialog is not ready. Restart Vortex and check the extension log.',{allowReport:false});
+  });
   return true;
 }
 module.exports={default:init,exportConfiguration};
