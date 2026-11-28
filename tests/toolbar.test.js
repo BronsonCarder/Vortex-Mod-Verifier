@@ -58,3 +58,25 @@ test('no managed games cannot save',async()=>{
   await assert.rejects(entry.exportConfiguration(api,'kotor',defaults(),write),/managed game/);
   assert.equal(calls.saves,0);
 });
+
+test('default snapshot filename uses selected game and local time',()=>{
+  const {state}=fixture();
+  state.session={gameMode:{known:[{id:'kotor',name:'Star Wars: KOTOR'},{id:'skyrimse',name:'Skyrim Special Edition'}]}};
+  const date=new Date(2026,10,27,22,54,41);
+  assert.equal(entry.defaultSnapshotName(state,'kotor',date),'Star Wars - KOTOR - 2026-11-27_225441.json');
+  assert.equal(entry.defaultSnapshotName(state,'skyrimse',date),'Skyrim Special Edition - 2026-11-27_225441.json');
+});
+test('filename sanitizes Windows-invalid characters and reserved names',()=>{
+  const {state}=fixture();const date=new Date(2026,0,2,3,4,5);
+  state.session={gameMode:{known:[{id:'kotor',name:'CON'},{id:'skyrimse',name:'Game: A/B\\C?*<>|"'}]}};
+  assert.equal(entry.defaultSnapshotName(state,'kotor',date),'Game - CON - 2026-01-02_030405.json');
+  assert.ok(!/[<>:"/\\|?*]/.test(entry.defaultSnapshotName(state,'skyrimse',date)));
+});
+test('save dialog receives selected game filename, not active game',async()=>{
+  const {api,state,write}=fixture();
+  state.session={gameMode:{known:[{id:'skyrimse',name:'Skyrim Special Edition'}]}};
+  let name;
+  api.saveFile=async opts=>{name=opts.defaultPath;return 'test.json';};
+  await entry.exportConfiguration(api,'skyrimse',{mods:true},write);
+  assert.ok(/^Skyrim Special Edition - \d{4}-\d{2}-\d{2}_\d{6}\.json$/.test(name));
+});
