@@ -1,5 +1,6 @@
 'use strict';
 const fs=require('fs');
+const {importCorrections}=require('./import');
 const {OPTIONS,defaults,games,gameChoices,snapshot}=require('./snapshot');
 const title='Vortex Mod Verifier';
 const hints={kotor:'Override, modules and patcher logs',kotor2:'Override, modules and restoration mods',skyrimse:'Plugins, SKSE, generated patches and LOD',skyrim:'Plugins and generated patches'};
@@ -65,12 +66,19 @@ function init(context,React=require('react')) {
       catch(err){api.showErrorNotification?.(title+' — export failed',err,{allowReport:false});}
       finally{busy=false;}
     }
+    async importPatch(){
+      if(busy)return;
+      busy=true;this.close();
+      try{await importCorrections(api);}
+      catch(err){api.showErrorNotification?.(title+' — import failed',err,{allowReport:false});}
+      finally{busy=false;}
+    }
     render(){
       const {choices,game,options}=this.state;
       return h('dialog',{ref:this.dialog,className:'modal-content', 'aria-labelledby':'vmv-title',
         style:{position:'fixed',margin:'auto',width:'min(520px, 90vw)',maxHeight:'85vh',overflowY:'auto',padding:20,border:'1px solid #666',borderRadius:8,background:'var(--background-color, #252528)',color:'var(--text-color, #eee)'}},
         h('h3',{id:'vmv-title',style:{marginTop:0}},title),
-        h('p',null,'Read-only configuration export. Review the JSON before sharing.'),
+        h('p',null,'Export configuration or import reviewed corrections. Review JSON before sharing.'),
         h('h4',null,'Standard export options'),
         h('div',{style:{display:'flex',gap:8,marginBottom:10}},
           h('button',{type:'button',className:'btn btn-default',onClick:()=>this.setState({options:defaults()})},'Enable all'),
@@ -84,6 +92,7 @@ function init(context,React=require('react')) {
         h('p',{style:{marginTop:10,opacity:.8}},'Planned diagnostics: '+(hints[game]||'Generic file inventory and provenance')+'. Not yet available.'),
         h('div',{style:{display:'flex',justifyContent:'flex-end',gap:8,marginTop:18}},
           h('button',{type:'button',className:'btn btn-default',onClick:()=>this.close()},'Cancel'),
+          h('button',{type:'button',className:'btn btn-default',onClick:()=>this.importPatch()},'Import / Undo'),
           h('button',{type:'button',className:'btn btn-primary',disabled:!game||!Object.values(options).some(Boolean),onClick:()=>this.submit()},'Export')));
     }
   }
