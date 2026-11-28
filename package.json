@@ -1,9 +1,9 @@
 {
   "name": "vortex-mod-verifier",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "scripts": {
-    "test": "node --test tests/snapshot.test.js"
+    "test": "node --test tests/*.test.js"
   },
   "engines": {
     "node": ">=18"
