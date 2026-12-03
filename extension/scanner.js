@@ -49,7 +49,7 @@ async function scanInstallation(state,gameId,{hash=false,stagingRoot,progress=()
   if(typeof configured!=='string'||!path.isAbsolute(configured))throw Error('Game installation path unavailable.');
   const root=await fs.promises.realpath(configured);
   if(path.parse(root).root===root||!(await fs.promises.stat(root)).isDirectory())throw Error('Refusing to scan a filesystem root or non-directory.');
-  const out={format:'vortex-mod-verifier.installation',schemaVersion:1,gameId,startedAt:new Date().toISOString(),hashAlgorithm:hash?'sha256':null,files:[],missing:[],manifests:[],issues:[],summary:{},complete:true,notes:['Unattributed does not mean obsolete: original game, manual mods and generated files are indistinguishable without a baseline.','Manifest ownership describes recorded deployment, not proof of current contents.','Paths are relative to the selected game directory; no file contents or absolute paths are exported.']};
+  const out={format:'vortex-mod-verifier.installation',schemaVersion:1,gameId,pathCase:process.platform==='win32'?'insensitive':'exact',startedAt:new Date().toISOString(),hashAlgorithm:hash?'sha256':null,files:[],missing:[],manifests:[],issues:[],summary:{},complete:true,notes:['Unattributed does not mean obsolete: original game, manual mods and generated files are indistinguishable without a baseline.','Manifest ownership describes recorded deployment, not proof of current contents.','Paths are relative to the selected game directory; no file contents or absolute paths are exported.']};
   const issue=(rel,code)=>{out.complete=false;if(out.issues.length<1000)out.issues.push({path:rel,code});};
   let staging;
   if(typeof stagingRoot==='string'&&path.isAbsolute(stagingRoot)){
