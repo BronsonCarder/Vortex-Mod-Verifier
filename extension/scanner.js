@@ -55,6 +55,7 @@ async function scanInstallation(state,gameId,{hash=false,stagingRoot,progress=()
   if(typeof stagingRoot==='string'&&path.isAbsolute(stagingRoot)){
     try{staging=await fs.promises.realpath(stagingRoot);if(path.parse(staging).root===staging||!(await fs.promises.stat(staging)).isDirectory())staging=undefined;}catch{staging=undefined;}
   }
+  if(staging&&(staging===root||inside(staging,root))) {issue('.','STAGING_CONTAINS_GAME');staging=undefined;}
   out.stagingComparison=!!staging;
   const sourceIds=new Map();
   for(const [id,m] of Object.entries(own(state.persistent?.mods,gameId)||{})){
@@ -109,6 +110,7 @@ async function scanInstallation(state,gameId,{hash=false,stagingRoot,progress=()
       }
     }catch(e){record.error=errorCode(e);issue(f.rel,record.error);}
   }
+  if(!out.manifests.length)out.notes.push('No deployment JSON manifests were found inside the game root; file ownership cannot be inferred.');
   let count=0;
   for(const [k,f] of files){
     const record={path:f.rel,...statInfo(f.stat),provenance:MANIFEST.test(path.basename(f.rel))?'deployment-manifest':'unattributed'};
@@ -146,4 +148,20 @@ async function scanInstallation(state,gameId,{hash=false,stagingRoot,progress=()
   out.summary={files:out.files.length,manifestListed:out.files.filter(f=>f.provenance==='manifest-listed'||f.provenance==='multiple-manifest-claims').length,unattributed:out.files.filter(f=>f.provenance==='unattributed').length,manifestFiles:out.manifests.length,notObserved:out.missing.length,hashed:out.files.filter(f=>f.sha256).length,issues:out.issues.length};
   out.finishedAt=new Date().toISOString();return out;
 }
-module.exports={scanInstallation,portable};
+// Resolve the output parent, including junctions, before allowing an audit write.
+async function verifyAuditDestination(target,root,staging){
+  if(typeof target!=='string'||!path.isAbsolute(target)||!target.toLowerCase().endsWith('.json'))throw Error('Choose an absolute JSON output filename.');
+  const parent=await fs.promises.realpath(path.dirname(target));
+  const destination=path.join(parent,path.basename(target));
+  for(const configured of [root,staging]){
+    if(typeof configured!=='string'||!path.isAbsolute(configured))continue;
+    let resolved;
+    try{resolved=await fs.promises.realpath(configured);}catch(e){if(configured===root)throw e;continue;}
+    const rel=path.relative(resolved,destination);
+    if(rel===''||(!path.isAbsolute(rel)&&rel!=='..'&&!rel.startsWith('..'+path.sep)))throw Error('Save the audit outside the game and staging directories.');
+  }
+  try{await fs.promises.lstat(destination);throw Error('Audit destination already exists. Choose a new filename.');}
+  catch(e){if(e.code!=='ENOENT')throw e;}
+  return destination;
+}
+module.exports={scanInstallation,portable,verifyAuditDestination};
