@@ -1,8 +1,7 @@
 'use strict';
 const fs=require('fs');
-const path=require('path');
 const {importCorrections}=require('./import');
-const {scanInstallation}=require('./scanner');
+const {scanInstallation,verifyAuditDestination}=require('./scanner');
 const {OPTIONS,defaults,games,gameChoices,snapshot}=require('./snapshot');
 const title='Vortex Mod Verifier';
 const hints={kotor:'Override, modules and patcher logs',kotor2:'Override, modules and restoration mods',skyrimse:'Plugins, SKSE, generated patches and LOD',skyrim:'Plugins and generated patches'};
@@ -38,22 +37,6 @@ async function exportConfiguration(api,game,options,writeFile=fs.promises.writeF
   await writeFile(target,JSON.stringify(data,null,2)+'\n','utf8');
   api.sendNotification?.({type:'success',title,message:'Configuration snapshot exported.',displayMS:5000});
   return true;
-}
-// Resolve the output parent, including junctions, before allowing an audit write.
-async function verifyAuditDestination(target,root,staging){
-  if(typeof target!=='string'||!path.isAbsolute(target)||!target.toLowerCase().endsWith('.json'))throw Error('Choose an absolute JSON output filename.');
-  const parent=await fs.promises.realpath(path.dirname(target));
-  const destination=path.join(parent,path.basename(target));
-  for(const configured of [root,staging]){
-    if(typeof configured!=='string'||!path.isAbsolute(configured))continue;
-    let resolved;
-    try{resolved=await fs.promises.realpath(configured);}catch(e){if(configured===root)throw e;continue;}
-    const rel=path.relative(resolved,destination);
-    if(rel===''||(!path.isAbsolute(rel)&&rel!=='..'&&!rel.startsWith('..'+path.sep)))throw Error('Save the audit outside the game and staging directories.');
-  }
-  try{await fs.promises.lstat(destination);throw Error('Audit destination already exists. Choose a new filename.');}
-  catch(e){if(e.code!=='ENOENT')throw e;}
-  return destination;
 }
 async function exportInstallation(api,game,hash,deps={}){
   const state=api.getState();
