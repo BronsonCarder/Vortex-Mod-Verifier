@@ -1,5 +1,6 @@
 'use strict';
 const fs=require('fs');
+const path=require('path');
 const {importCorrections}=require('./import');
 const {scanInstallation}=require('./scanner');
 const {OPTIONS,defaults,games,gameChoices,snapshot}=require('./snapshot');
@@ -38,6 +39,22 @@ async function exportConfiguration(api,game,options,writeFile=fs.promises.writeF
   api.sendNotification?.({type:'success',title,message:'Configuration snapshot exported.',displayMS:5000});
   return true;
 }
+// Resolve the output parent, including junctions, before allowing an audit write.
+async function verifyAuditDestination(target,root,staging){
+  if(typeof target!=='string'||!path.isAbsolute(target)||!target.toLowerCase().endsWith('.json'))throw Error('Choose an absolute JSON output filename.');
+  const parent=await fs.promises.realpath(path.dirname(target));
+  const destination=path.join(parent,path.basename(target));
+  for(const configured of [root,staging]){
+    if(typeof configured!=='string'||!path.isAbsolute(configured))continue;
+    let resolved;
+    try{resolved=await fs.promises.realpath(configured);}catch(e){if(configured===root)throw e;continue;}
+    const rel=path.relative(resolved,destination);
+    if(rel===''||(!path.isAbsolute(rel)&&rel!=='..'&&!rel.startsWith('..'+path.sep)))throw Error('Save the audit outside the game and staging directories.');
+  }
+  try{await fs.promises.lstat(destination);throw Error('Audit destination already exists. Choose a new filename.');}
+  catch(e){if(e.code!=='ENOENT')throw e;}
+  return destination;
+}
 async function exportInstallation(api,game,hash,deps={}){
   const state=api.getState();
   if(!games(state).includes(game))throw Error('Select a managed game.');
@@ -51,8 +68,12 @@ async function exportInstallation(api,game,hash,deps={}){
   if(!target)return false;
   let stagingRoot;
   try{const selectors=deps.selectors||require('vortex-api').selectors;stagingRoot=selectors.installPathForGame(state,game);}catch{}
+  const root=state.settings?.gameMode?.discovered?.[game]?.path;
+  const verify=deps.verifyDestination||verifyAuditDestination;
+  const destination=await verify(target,root,stagingRoot);
   const result=await (deps.scan||scanInstallation)(state,game,{hash,stagingRoot,progress:deps.progress});
-  await (deps.writeFile||fs.promises.writeFile)(target,JSON.stringify(result,null,2)+'\n','utf8');
+  // Never overwrite an existing path, even if one appeared during scanning.
+  await (deps.writeFile||fs.promises.writeFile)(destination,JSON.stringify(result,null,2)+'\n',{encoding:'utf8',flag:'wx'});
   api.sendNotification?.({type:'success',title,message:'Installation inventory exported. '+result.summary.files+' files; '+(result.complete?'scan completed':'scan has limitations — review issues')+'.',displayMS:8000});
   return true;
 }
@@ -137,4 +158,4 @@ function init(context,React=require('react')) {
   });
   return true;
 }
-module.exports={default:init,exportConfiguration,defaultSnapshotName,exportInstallation};
+module.exports={default:init,exportConfiguration,defaultSnapshotName,exportInstallation,verifyAuditDestination};
