@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('fs');
 const {importCorrections}=require('./import');
+const {scanInstallation}=require('./scanner');
 const {OPTIONS,defaults,games,gameChoices,snapshot}=require('./snapshot');
 const title='Vortex Mod Verifier';
 const hints={kotor:'Override, modules and patcher logs',kotor2:'Override, modules and restoration mods',skyrimse:'Plugins, SKSE, generated patches and LOD',skyrim:'Plugins and generated patches'};
@@ -37,6 +38,25 @@ async function exportConfiguration(api,game,options,writeFile=fs.promises.writeF
   api.sendNotification?.({type:'success',title,message:'Configuration snapshot exported.',displayMS:5000});
   return true;
 }
+async function exportInstallation(api,game,hash,deps={}){
+  const state=api.getState();
+  if(!games(state).includes(game))throw Error('Select a managed game.');
+  const opts={title:'Export installation inventory',defaultPath:defaultSnapshotName(state,game).replace(/\.json$/,' - Installation.json'),filters:[{name:'JSON installation inventory',extensions:['json']}]};
+  let target;
+  try{
+    if(typeof api.saveFile==='function')target=await api.saveFile(opts);
+    else if(typeof api.selectFile==='function')target=await api.selectFile({...opts,create:true});
+    else throw Error('No compatible file save dialog is available.');
+  }catch(e){if(['UserCanceled','ProcessCanceled'].includes(e?.name))return false;throw e;}
+  if(!target)return false;
+  let stagingRoot;
+  try{const selectors=deps.selectors||require('vortex-api').selectors;stagingRoot=selectors.installPathForGame(state,game);}catch{}
+  const result=await (deps.scan||scanInstallation)(state,game,{hash,stagingRoot,progress:deps.progress});
+  await (deps.writeFile||fs.promises.writeFile)(target,JSON.stringify(result,null,2)+'\n','utf8');
+  api.sendNotification?.({type:'success',title,message:'Installation inventory exported. '+result.summary.files+' files; '+(result.complete?'scan completed':'scan has limitations — review issues')+'.',displayMS:8000});
+  return true;
+}
+
 function init(context,React=require('react')) {
   const api=context.api;
   const h=React.createElement;
@@ -45,7 +65,7 @@ function init(context,React=require('react')) {
   class VerifierDialog extends React.Component {
     constructor(props){
       super(props);
-      this.state={choices:[],game:'',options:defaults()};
+      this.state={choices:[],game:'',options:defaults(),hash:false};
       this.dialog=React.createRef();
     }
     componentDidMount(){instance=this;}
@@ -54,7 +74,7 @@ function init(context,React=require('react')) {
       if(busy||this.dialog.current?.open)return;
       const choices=gameChoices(api.getState());
       if(!choices.length){api.showErrorNotification?.(title,'Manage a game before exporting.',{allowReport:false});return;}
-      this.setState({choices,game:choices[0].id,options:defaults()},()=>this.dialog.current?.showModal());
+      this.setState({choices,game:choices[0].id,options:defaults(),hash:false},()=>this.dialog.current?.showModal());
     }
     close(){this.dialog.current?.close();}
     async submit(){
@@ -66,6 +86,15 @@ function init(context,React=require('react')) {
       catch(err){api.showErrorNotification?.(title+' — export failed',err,{allowReport:false});}
       finally{busy=false;}
     }
+    async scan(){
+      if(busy)return;
+      busy=true;const {game,hash}=this.state;this.close();
+      try{
+        api.sendNotification?.({type:'info',title,message:'Scanning game installation. Keep game and patching tools closed.',displayMS:6000});
+        await exportInstallation(api,game,hash);
+      }catch(err){api.showErrorNotification?.(title+' — scan failed',err,{allowReport:false});}
+      finally{busy=false;}
+    }
     async importPatch(){
       if(busy)return;
       busy=true;this.close();
@@ -74,7 +103,7 @@ function init(context,React=require('react')) {
       finally{busy=false;}
     }
     render(){
-      const {choices,game,options}=this.state;
+      const {choices,game,options,hash}=this.state;
       return h('dialog',{ref:this.dialog,className:'modal-content', 'aria-labelledby':'vmv-title',
         style:{position:'fixed',margin:'auto',width:'min(520px, 90vw)',maxHeight:'85vh',overflowY:'auto',padding:20,border:'1px solid #666',borderRadius:8,background:'var(--background-color, #252528)',color:'var(--text-color, #eee)'}},
         h('h3',{id:'vmv-title',style:{marginTop:0}},title),
@@ -90,7 +119,12 @@ function init(context,React=require('react')) {
         h('select',{id:'vmv-game',className:'form-control',style:{width:'100%',maxWidth:'100%'},value:game,onChange:e=>this.setState({game:e.target.value})},
           ...choices.map(c=>h('option',{key:c.id,value:c.id},c.label+(c.active?' (active)':'')))),
         h('p',{style:{marginTop:10,opacity:.8}},'Planned diagnostics: '+(hints[game]||'Generic file inventory and provenance')+'. Not yet available.'),
-        h('div',{style:{display:'flex',justifyContent:'flex-end',gap:8,marginTop:18}},
+        h('hr'),
+        h('h4',null,'Installation audit'),
+        h('p',null,'Scan the selected game directory and compare files with Vortex deployment manifests. Unattributed files are not necessarily obsolete. Close the game and external patchers first.'),
+        h('label',{style:{display:'block',marginBottom:9}},h('input',{type:'checkbox',checked:hash,onChange:e=>this.setState({hash:e.target.checked})}),' Calculate SHA-256 for all files (slower)'),
+        h('button',{type:'button',className:'btn btn-default',disabled:!game,onClick:()=>this.scan()},'Export installation audit'),
+        h('div',{style:{display:'flex',justifyContent:'flex-end',gap:8,marginTop:18,flexWrap:'wrap'}},
           h('button',{type:'button',className:'btn btn-default',onClick:()=>this.close()},'Cancel'),
           h('button',{type:'button',className:'btn btn-default',onClick:()=>this.importPatch()},'Import / Undo'),
           h('button',{type:'button',className:'btn btn-primary',disabled:!game||!Object.values(options).some(Boolean),onClick:()=>this.submit()},'Export')));
@@ -103,4 +137,4 @@ function init(context,React=require('react')) {
   });
   return true;
 }
-module.exports={default:init,exportConfiguration,defaultSnapshotName};
+module.exports={default:init,exportConfiguration,defaultSnapshotName,exportInstallation};
