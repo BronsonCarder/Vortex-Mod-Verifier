@@ -3,13 +3,12 @@ const fs=require('fs');
 const path=require('path');
 const crypto=require('crypto');
 const MANIFEST=/^vortex\.deployment(?:\.[^/\\]+)?\.json$/i;
-const MAX_FILES=250000,MAX_MANIFEST=64*1024*1024;
+const MAX_FILES=250000,MAX_MANIFEST=64*1024*1024,MAX_CLAIMS=500000;
 const own=(o,k)=>o&&Object.prototype.hasOwnProperty.call(o,k)?o[k]:undefined;
-const portable=s=>typeof s==='string'&&s.length>0&&!/[:\x00-\x1f]/.test(s)&&s.replace(/\\/g,'/').split('/').every(x=>x&&x!=='.'&&x!=='..')?s.replace(/\\/g,'/'):null;
+const portable=s=>typeof s==='string'&&s.length>0&&s.length<=4096&&!/[:\x00-\x1f<>?"*|]/.test(s)&&s.replace(/\\/g,'/').split('/').every(x=>x&&x!=='.'&&x!=='..'&&!/[ .]$/.test(x)&&!/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(x))?s.replace(/\\/g,'/'):null;
 const key=s=>process.platform==='win32'?s.toLowerCase():s;
 const inside=(root,p)=>{const r=path.relative(root,p);return r!==''&&!path.isAbsolute(r)&&r!=='..'&&!r.startsWith('..'+path.sep);};
 const sameStat=(a,b)=>a.size===b.size&&a.mtimeMs===b.mtimeMs&&a.ino===b.ino&&a.dev===b.dev;
-const joinRel=(root,rel)=>path.join(root,...rel.split('/'));
 const statInfo=s=>({size:s.size,mtimeMs:s.mtimeMs});
 function errorCode(e){return typeof e?.code==='string'&&/^[A-Z0-9_]+$/.test(e.code)?e.code:'READ_ERROR';}
 async function hashFile(file,expected){
@@ -41,7 +40,7 @@ async function readManifest(file,stat){
     const a=await h.stat();if(!sameStat(a,stat)||!a.isFile())throw Object.assign(Error('Changed'),{code:'CHANGED'});
     const b=Buffer.alloc(a.size+1);let n=0;
     while(n<b.length){const r=await h.read(b,n,b.length-n,n);if(!r.bytesRead)break;n+=r.bytesRead;}
-    if(n!==a.size||!sameStat(a,await h.stat()))throw Object.assign(Error('Changed'),{code:'CHANGED'});
+    if(n!==a.size||!sameStat(a,await h.stat())||!sameStat(a,await fs.promises.lstat(file)))throw Object.assign(Error('Changed'),{code:'CHANGED'});
     return JSON.parse(b.subarray(0,n).toString('utf8').replace(/^\uFEFF/,''));
   }finally{await h.close();}
 }
@@ -64,11 +63,11 @@ async function scanInstallation(state,gameId,{hash=false,stagingRoot,progress=()
       const k=key(rel);sourceIds.set(k,sourceIds.has(k)?null:id);
     }
   }
-  const files=new Map(),links=new Set(),stack=[{abs:root,rel:''}];
+  const files=new Map(),stack=[{abs:root,rel:''}];
   let seen=0;
   walk:while(stack.length){
     const dir=stack.pop();let entries;
-    try{entries=await fs.promises.readdir(dir.abs,{withFileTypes:true});}catch(e){issue(dir.rel||'.',errorCode(e));continue;}
+    try{const ds=await fs.promises.lstat(dir.abs);if(ds.isSymbolicLink()||!ds.isDirectory())throw Object.assign(Error('Directory changed'),{code:'CHANGED'});entries=await fs.promises.readdir(dir.abs,{withFileTypes:true});}catch(e){issue(dir.rel||'.',errorCode(e));continue;}
     for(const d of entries){
       if(++seen>maxFiles){issue('.', 'ENTRY_LIMIT');break walk;}
       const rel=dir.rel?dir.rel+'/'+d.name:d.name;
@@ -77,7 +76,7 @@ async function scanInstallation(state,gameId,{hash=false,stagingRoot,progress=()
       if(staging&&(abs===staging||inside(staging,abs))){issue(rel,'STAGING_INSIDE_GAME');continue;}
       try{
         const s=await fs.promises.lstat(abs);
-        if(s.isSymbolicLink()){links.add(key(rel));issue(rel,'LINK_SKIPPED');continue;}
+        if(s.isSymbolicLink()){issue(rel,'LINK_SKIPPED');continue;}
         if(s.isDirectory()){stack.push({abs,rel});continue;}
         if(!s.isFile()){issue(rel,'SPECIAL_FILE_SKIPPED');continue;}
         if(files.has(key(rel))){issue(rel,'CASE_COLLISION');continue;}
@@ -86,7 +85,7 @@ async function scanInstallation(state,gameId,{hash=false,stagingRoot,progress=()
       if(seen%250===0)progress({stage:'inventory',count:seen});
     }
   }
-  const deployed=new Map();
+  const deployed=new Map();let claimCount=0;
   for(const f of files.values()){
     if(!MANIFEST.test(path.basename(f.rel)))continue;
     const record={path:f.rel,entries:0,accepted:0};out.manifests.push(record);
@@ -97,6 +96,7 @@ async function scanInstallation(state,gameId,{hash=false,stagingRoot,progress=()
       const folder=f.rel.includes('/')?f.rel.slice(0,f.rel.lastIndexOf('/')):'';
       record.entries=m.files.length;
       for(const entry of m.files){
+        if(++claimCount>MAX_CLAIMS){issue(f.rel,'CLAIM_LIMIT');break;}
         if(!entry||typeof entry!=='object'){issue(f.rel,'INVALID_MANIFEST_ENTRY');continue;}
         const rel=portable(entry.relPath),target=entry.target===undefined||entry.target===''?'':portable(entry.target);
         if(!rel||target===null){issue(f.rel,'INVALID_MANIFEST_ENTRY');continue;}
