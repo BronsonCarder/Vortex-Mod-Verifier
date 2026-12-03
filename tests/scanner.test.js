@@ -72,3 +72,24 @@ test('multiple deployment claims remain ambiguous',async t=>{
  await fs.writeFile(path.join(f.root,'Data','vortex.deployment.other.json'),JSON.stringify({files:entries}));
  const r=await f.scan();assert.equal(r.files.find(x=>x.path==='Data/x.tpc').provenance,'multiple-manifest-claims');
 });
+
+test('audit output cannot overwrite existing files or enter game or staging directories',async t=>{
+ const f=await fixture(t);const {verifyAuditDestination}=require('../extension/scanner');
+ await assert.rejects(verifyAuditDestination(path.join(f.root,'report.json'),f.root,f.staging),/outside/);
+ await assert.rejects(verifyAuditDestination(path.join(f.staging,'report.json'),f.root,f.staging),/outside/);
+ const report=path.join(f.base,'report.json');
+ assert.equal(await verifyAuditDestination(report,f.root,f.staging),path.join(await fs.realpath(f.base),'report.json'));
+ await fs.writeFile(report,'existing');
+ await assert.rejects(verifyAuditDestination(report,f.root,f.staging),/already exists/);
+});
+test('overlapping staging root does not hide game files',async t=>{
+ const f=await fixture(t);
+ const r=await f.scan({stagingRoot:f.base});
+ assert.equal(r.stagingComparison,false);assert.equal(r.complete,false);
+ assert.equal(r.summary.files,2);assert.ok(r.issues.some(i=>i.code==='STAGING_CONTAINS_GAME'));
+});
+test('absence of deployment manifests does not imply confirmed ownership',async t=>{
+ const f=await fixture(t);const r=await f.scan();
+ assert.equal(r.summary.manifestFiles,0);assert.equal(r.summary.unattributed,2);
+ assert.ok(r.notes.some(n=>n.includes('No deployment JSON manifests')));
+});
